@@ -1,0 +1,276 @@
+// Request and response for stored detections ("Query stored detections").
+//
+// Source: docs/en/04-detection-metadata-and-overlay.md, section 11 ("Reads
+// over the metadata bus"): the consumer publishes a request naming
+// camera_id and a ts_capture or frame_seq range on a request topic, with the
+// MQTT 5 Response Topic and Correlation Data properties set; the metadata
+// store answers on that response topic with detection messages in Protocol
+// Buffers, paged. Inputs and outputs: docs/en/06-integration-interfaces.md,
+// section 5 (camera_id, ts_capture range or frame_seq range, optional filters
+// cls, flags, track_id; output in ts_capture order, paged) and section 6
+// (error codes).
+//
+// Doc 04 leaves "the exact request and response messages and topic names" to
+// the interface specification. Everything in this file that doc 04 and doc 06
+// do not state is PROPOSED in docs/en/12-consumer-interface-specification.md,
+// section 10.2. In particular PROPOSED: the message layout, the range bounds
+// (from inclusive, to exclusive), the ts_capture window on a frame_seq range,
+// the status enum values not named in doc 06, the continuation marker, and
+// the chunking of one page over several response messages with chunk_seq and
+// final_chunk.
+//
+// Topics (PROPOSED, doc 12 section 10.2):
+//   request:  site/{site_id}/cam/{camera_id}/detections/query
+//   response: client/{client_id}/detections/response (the Response Topic set
+//             by the client on the request)
+//
+// This file also defines the request and response for stored time mapping
+// anchors (TimeMappingRequest, TimeMappingResponse; doc 19 sections 4.4 and
+// 4.5). Their message layout is PROPOSED and follows the stored
+// detections pattern; their topics are to be set in doc 12.
+//
+// FIELD NUMBERING RULES (apply to every message in this file)
+// 1. Numbers 1 to 15 (one-byte tag) are used by the version 1 fields.
+// 2. Version 1 is not released yet. After the first release a field number is
+//    never changed and never reused; a new field is optional and takes the next
+//    free number. Enum value numbers follow the same rule.
+// 3. A field or enum value removed in a later major version is listed in a
+//    `reserved` statement with both its number and its name.
+// 4. Numbers 19000 to 19999 are reserved by Protocol Buffers and never used.
+// 5. Readers ignore unknown fields, and treat an unknown status value as a
+//    generic failure (doc 06 section 10).
+
+syntax = "proto3";
+
+package sitesafety.v1;
+
+import "sitesafety/v1/detection.proto";
+
+// PROPOSED (doc 12, section 13): Go import path of the generated code.
+option go_package = "example.com/site-safety-sdk/go/sitesafetyv1;sitesafetyv1";
+
+// Request for stored detection messages of one camera over one range.
+// Published by the consumer with QoS 1 on the camera's query topic, with the
+// MQTT 5 Response Topic and Correlation Data properties set (doc 04 section 11).
+message StoredDetectionsRequest {
+  // Schema version. Required. Value 1.
+  uint32 v = 1;
+
+  // Site of the camera. Required. Must equal the site_id in the request topic.
+  string site_id = 2;
+
+  // Camera. Required. Must equal the camera_id in the request topic
+  // (doc 04 section 11; doc 06 section 5).
+  string camera_id = 3;
+
+  // The range: exactly one of the two must be set (doc 04 section 11; doc 06
+  // section 5: "ts_capture range or frame_seq range"). The range must lie
+  // within R_meta, otherwise RANGE_NOT_AVAILABLE (doc 06 sections 5 and 6).
+  // Repeated unchanged on a continuation request (see `continuation`).
+  oneof range {
+    TsCaptureRange ts_capture_range = 4;
+    FrameSeqRange frame_seq_range = 5;
+  }
+
+  // Maximum number of detection messages in one page. Required, greater than
+  // 0. The platform maximum is to be set; a larger value is reduced to it.
+  uint32 page_limit = 6;
+
+  // Filters (PROPOSED, doc 12 section 8.6). A detection message matches a
+  // filter when at least one of its objects matches it. When more than one of
+  // cls, flags, track_id is set, a message is returned only if one and the
+  // same object matches every filter that is set. A returned message is the
+  // stored message unchanged, with all its objects. Messages with no objects
+  // are never returned when any filter is set, so a filtered result must not
+  // be used for gap filling or to decide that nothing was detected.
+  // page_limit counts returned messages.
+
+  // Optional filter from doc 06 section 5: only messages with at least one
+  // object whose cls is in this list. Empty means no filter.
+  repeated string cls = 7;
+
+  // Optional filter from doc 06 section 5: only messages with at least one
+  // object carrying one of these flags. Empty means no filter.
+  repeated string flags = 8;
+
+  // Optional filter from doc 06 section 5: only messages with at least one
+  // object whose track_id is in this list. Empty means no filter.
+  repeated uint64 track_id = 9;
+
+  // Opaque marker copied from the final chunk of the previous page. Empty for
+  // the first page. A request with a continuation repeats site_id, camera_id,
+  // the range, cls, flags and track_id of the first request unchanged. The
+  // store protects the marker against change and binds it to those fields; a
+  // marker that is altered, expired (lifetime to be set) or presented with
+  // different fields or on another camera's topic is answered with
+  // QUERY_STATUS_INVALID_REQUEST. A marker is not bound to the connection and
+  // stays valid across a reconnect and a token renewal. Until it expires a
+  // marker may be presented any number of times and gives the same page
+  // boundaries (PROPOSED).
+  bytes continuation = 10;
+
+  // Filters 11 to 13 (doc 18 section 5.2). Same matching rule as cls, flags
+  // and track_id above: one and the same object must match every filter
+  // that is set. A continuation repeats them unchanged. A store-query from
+  // before this change ignores them and answers without them, so a client
+  // that set them filters the returned messages again (doc 18 section 5.3).
+
+  // Optional filter: only messages with at least one object whose model_id
+  // is in this list (doc 18 section 5.2). Empty means no filter.
+  repeated string model_id = 11;
+
+  // Optional filter: only messages with at least one object whose canonical
+  // label is in this list (doc 18 section 5.2). Empty means no filter.
+  repeated string label = 12;
+
+  // Optional filter by attribute, each entry "key=value" (doc 18 sections
+  // 5.2 and 7.5). An object matches when it has every listed pair. Empty
+  // means no filter.
+  repeated string attribute = 13;
+}
+
+// ts_capture range. Unit: UTC epoch milliseconds. PROPOSED bounds: from
+// inclusive, to exclusive; from must be lower than to.
+message TsCaptureRange {
+  int64 from_ts_capture = 1;
+  int64 to_ts_capture = 2;
+}
+
+// frame_seq range, PROPOSED bounds: from inclusive, to exclusive.
+// frame_seq resets when the edge pipeline restarts (doc 04 section 3), so the
+// same frame_seq can exist more than once for a camera. A frame_seq range is
+// therefore always bounded by a ts_capture window (required, PROPOSED): the
+// store returns messages with frame_seq in [from_frame_seq, to_frame_seq) and
+// ts_capture in [window.from_ts_capture, window.to_ts_capture).
+message FrameSeqRange {
+  uint64 from_frame_seq = 1;
+  uint64 to_frame_seq = 2;
+  TsCaptureRange window = 3;
+}
+
+// Outcome of a request. Names follow the error codes of doc 06 section 6
+// where one applies; the others are PROPOSED.
+enum QueryStatus {
+  // Not set. A reader treats it as a generic failure.
+  QUERY_STATUS_UNSPECIFIED = 0;
+  // The request was served; `detections` holds results (possibly none).
+  // For TimeMappingResponse, `mappings` holds them.
+  QUERY_STATUS_OK = 1;
+  // The caller has no right to the camera (doc 06 section 6, not_authorized).
+  QUERY_STATUS_NOT_AUTHORIZED = 2;
+  // The range is outside R_meta (doc 06 section 6, range_not_available).
+  QUERY_STATUS_RANGE_NOT_AVAILABLE = 3;
+  // The caller exceeded its query rate (doc 06 sections 6 and 11,
+  // quota_exceeded).
+  QUERY_STATUS_QUOTA_EXCEEDED = 4;
+  // The metadata store cannot serve the request now (doc 06 section 6,
+  // metadata_unavailable).
+  QUERY_STATUS_METADATA_UNAVAILABLE = 5;
+  // PROPOSED: the request is malformed (no range, both bounds wrong, page_limit
+  // 0, ids not matching the topic, unknown or expired continuation).
+  QUERY_STATUS_INVALID_REQUEST = 6;
+}
+
+// One response message. Published by the metadata store with QoS 1 on the
+// Response Topic of the request, with the request's Correlation Data
+// (doc 04 section 11). One page may be split into several response messages
+// (chunks) with the same Correlation Data (PROPOSED).
+message StoredDetectionsResponse {
+  // Schema version. Required. Value 1.
+  uint32 v = 1;
+
+  // Outcome. Required. When not QUERY_STATUS_OK, `detections` is empty and
+  // final_chunk is true. Such a chunk is either the only answer (the request
+  // could not be served at all) or ends a page early after OK chunks; the
+  // client then discards the whole page (PROPOSED, doc 12 section 10.2).
+  QueryStatus status = 2;
+
+  // Detection messages of this chunk, in ts_capture order (doc 06 section 5),
+  // each exactly as defined in detection.proto (doc 04 section 3).
+  repeated Detection detections = 3;
+
+  // Position of this chunk within the page, starting at 0 and rising by 1
+  // (PROPOSED). Lets the client detect a missing chunk; a chunk_seq already
+  // received for the same Correlation Data is a duplicate and is ignored.
+  uint32 chunk_seq = 4;
+
+  // True on the last chunk of the page (PROPOSED). The request is complete
+  // for this page only when the chunk with final_chunk = true and every lower
+  // chunk_seq have arrived.
+  bool final_chunk = 5;
+
+  // Set only on the final chunk, and only when more results exist after this
+  // page: the marker to put in `continuation` of the next request. Empty
+  // means the range is exhausted (PROPOSED).
+  bytes continuation = 6;
+
+  // Human-readable reason when status is not QUERY_STATUS_OK. Optional; for
+  // logs and support, never parsed by a client.
+  string error_reason = 7;
+}
+
+// Request for stored time mapping anchors of one camera over one ts_capture
+// range (doc 19 sections 4.4 and 4.5). Used for playback and by
+// readers catching up, and when the retained TimeMapping is not delivered.
+// Same request and response pattern as StoredDetectionsRequest: QoS 1, MQTT 5
+// Response Topic and Correlation Data set (PROPOSED; topics to be set in
+// doc 12).
+message TimeMappingRequest {
+  // Schema version. Required. Value 1.
+  uint32 v = 1;
+
+  // Site of the camera. Required. Must equal the site_id in the request
+  // topic.
+  string site_id = 2;
+
+  // Camera. Required. Must equal the camera_id in the request topic.
+  string camera_id = 3;
+
+  // Range of anchor ts_capture values, same bounds as for detections (from
+  // inclusive, to exclusive, PROPOSED). Required. A reader of a recording
+  // widens it by P (doc 19 section 4.5, playback). Repeated unchanged on a
+  // continuation request.
+  TsCaptureRange ts_capture_range = 4;
+
+  // Maximum number of TimeMapping messages in one page. Required, greater
+  // than 0. The platform maximum is to be set; a larger value is reduced to
+  // it.
+  uint32 page_limit = 5;
+
+  // Opaque marker copied from the final chunk of the previous page; empty
+  // for the first page. Same rules as StoredDetectionsRequest.continuation
+  // (PROPOSED).
+  bytes continuation = 6;
+}
+
+// One response message to a TimeMappingRequest, chunked like
+// StoredDetectionsResponse (PROPOSED).
+message TimeMappingResponse {
+  // Schema version. Required. Value 1.
+  uint32 v = 1;
+
+  // Outcome. Required. When not QUERY_STATUS_OK, `mappings` is empty and
+  // final_chunk is true; the client discards the whole page (PROPOSED).
+  QueryStatus status = 2;
+
+  // Stored TimeMapping messages of this chunk, in ts_capture order of their
+  // anchors, each exactly as published on the timemap topic (detection.proto,
+  // doc 19 section 4.4). The store returns a message when at least one of its
+  // anchors lies in the range (PROPOSED).
+  repeated TimeMapping mappings = 3;
+
+  // Position of this chunk within the page, starting at 0 and rising by 1
+  // (PROPOSED).
+  uint32 chunk_seq = 4;
+
+  // True on the last chunk of the page (PROPOSED).
+  bool final_chunk = 5;
+
+  // Set only on the final chunk, and only when more results exist after this
+  // page; empty means the range is exhausted (PROPOSED).
+  bytes continuation = 6;
+
+  // Human-readable reason when status is not QUERY_STATUS_OK. Optional; for
+  // logs and support, never parsed by a client.
+  string error_reason = 7;
+}

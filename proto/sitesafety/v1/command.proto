@@ -1,0 +1,69 @@
+// Command message from the event service to one edge AI unit.
+//
+// Source of truth: docs/en/04-detection-metadata-and-overlay.md, section 4.2
+// (fields v, cmd, event_id, by, ts), section 6 (encoding) and section 7.2
+// (delivery: QoS 1 to a persistent session, with an MQTT message expiry
+// interval).
+//
+// Topic: site/{site_id}/edge/{edge_id}/commands. Only the event service
+// publishes; only that edge AI unit subscribes.
+// NOT consumer-visible: no viewer client or external consumer can publish or
+// subscribe. Defined here so the whole metadata bus has one
+// set of .proto files (doc 04 section 6 rule 8).
+//
+// Doc 04 section 4.2 names the fields but gives no field table. Types below
+// follow the same fields in the violation event (alert.ack.ts, alert.ack.by,
+// event_id) and are PROPOSED in doc 12, section 7.4.
+//
+// FIELD NUMBERING RULES
+// 1. Field numbers follow the order of the fields in doc 04 section 4.2.
+// 2. Schema version 1 is not released yet (doc 04 section 6 rule 2). After the
+//    first release a field number is never changed and never reused. A new
+//    field is optional, takes the next free number, and is added to doc 04
+//    first.
+// 3. A field removed in a later major version is listed in a `reserved`
+//    statement with both its number and its name, so neither can be reused.
+// 4. Numbers 19000 to 19999 are reserved by Protocol Buffers and never used.
+// 5. Readers ignore unknown fields (doc 04 section 6 rule 4).
+
+syntax = "proto3";
+
+package sitesafety.v1;
+
+// PROPOSED (doc 12, section 13): Go import path of the generated code.
+option go_package = "example.com/site-safety-sdk/go/sitesafetyv1;sitesafetyv1";
+
+// Command to an edge AI unit. Idempotent by event_id; the unit discards a
+// command whose ts is older than a maximum age (to be set) and ignores an
+// alert_ack whose alert is no longer active (doc 04 section 4.2).
+message Command {
+  // Schema version. Required. Value 1 (doc 04 sections 4.2 and 6).
+  uint32 v = 1;
+
+  // Command name. Required. "alert_ack" is the only command in the first
+  // version (doc 04 section 4.2). Also
+  // "verification_result" (doc 18 sections 5.2 and 11.4): the verification
+  // result for an event whose alert.held_for_verification is true, with
+  // `verification` set; `by` is the service identity "svc-verification".
+  // The event service sends it only for such events; edge units before this
+  // change ignore it (their handler acts on "alert_ack" only, doc 18 section
+  // 5.3).
+  string cmd = 2;
+
+  // Violation event whose alert is acknowledged. Required (doc 04
+  // section 4.2).
+  string event_id = 3;
+
+  // User id of the supervisor who acknowledged in the application. Required
+  // (doc 04 section 4.2; same meaning as alert.ack.by).
+  string by = 4;
+
+  // When the acknowledgement was made. Required. Unit: UTC epoch
+  // milliseconds (doc 04 section 4.2; same unit as alert.ack.ts).
+  int64 ts = 5;
+
+  // Verification result for event_id: "confirmed" or "rejected". Valid only
+  // with cmd = "verification_result"; absent on every other command (doc 18
+  // sections 5.2 and 11.4). Optional.
+  optional string verification = 6;
+}

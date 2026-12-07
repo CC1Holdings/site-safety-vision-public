@@ -1,0 +1,227 @@
+// Health message of an edge AI unit.
+//
+// Source of truth: docs/en/04-detection-metadata-and-overlay.md, section 5
+// (field table), section 6 (encoding) and section 7.2 (delivery).
+//
+// Topic: site/{site_id}/edge/{edge_id}/health, QoS 0, retained.
+// NOT consumer-visible: readable by central services only (operations
+// monitoring, and the event service for unit reachability). Viewer clients
+// and external consumers never read it (doc 06 section 7).
+// It is defined here so the whole metadata bus has one set of .proto files
+// (doc 04 section 6 rule 8).
+//
+// FIELD NUMBERING RULES (apply to every message in this file)
+// 1. Field numbers follow the order of the doc 04 field table.
+// 2. Schema version 1 is not released yet (doc 04 section 6 rule 2). After the
+//    first release a field number is never changed and never reused. A new
+//    field is optional, takes the next free number, and is added to doc 04
+//    first.
+// 3. A field removed in a later major version is listed in a `reserved`
+//    statement with both its number and its name, so neither can be reused.
+// 4. Numbers 19000 to 19999 are reserved by Protocol Buffers and never used.
+// 5. Readers ignore unknown fields (doc 04 section 6 rule 4).
+//
+// Presence: required fields use implicit presence and are always set by the
+// publisher. Fields that doc 04 types as "or null" or marks as not required
+// use `optional` or a message type.
+
+syntax = "proto3";
+
+package sitesafety.v1;
+
+// PROPOSED (doc 12, section 13): Go import path of the generated code.
+option go_package = "example.com/site-safety-sdk/go/sitesafetyv1;sitesafetyv1";
+
+// Published by each edge AI unit at a fixed period (to be set) and on state
+// change (doc 04 section 5).
+message Health {
+  // Schema version. Required. Value 1 (doc 04 section 5).
+  uint32 v = 1;
+
+  // Edge AI unit. Required (doc 04 section 5).
+  string edge_id = 2;
+
+  // Site of the edge AI unit. Required (doc 04 section 5).
+  string site_id = 3;
+
+  // When produced. Required. Unit: UTC epoch milliseconds (doc 04 section 5).
+  int64 ts = 4;
+
+  // One entry per camera assigned to this unit. Required (doc 04 section 5).
+  repeated CameraHealth cameras = 5;
+
+  // One entry per site alert device driven by this unit; empty if none.
+  // Required (doc 04 section 5).
+  repeated AlertDeviceHealth alert_devices = 6;
+
+  // Module temperature as reported by the device. Required. Unit: degrees
+  // Celsius (doc 04 section 5).
+  float temperature_c = 7;
+
+  // CPU use over the last period. Optional. Unit: percent (doc 04 section 5).
+  optional float cpu_pct = 8;
+
+  // GPU use over the last period. Optional. Unit: percent (doc 04 section 5).
+  optional float gpu_pct = 9;
+
+  // Memory use, shared CPU and GPU. Optional. Unit: percent (doc 04 section 5).
+  optional float mem_pct = 10;
+
+  // Free space on the buffer disk. Optional. Unit: bytes (doc 04 section 5).
+  optional uint64 disk_free_bytes = 11;
+
+  // Whether the module is throttling for temperature or power. Optional
+  // (doc 04 section 5).
+  optional bool throttled = 12;
+
+  // Video and metadata buffered and not yet delivered; 0 when the uplink
+  // keeps up. Required. Unit: seconds (doc 04 section 5).
+  float buffer_backlog_s = 13;
+
+  // Bytes in the local buffer not yet delivered. Optional. Unit: bytes
+  // (doc 04 section 5).
+  optional uint64 buffer_backlog_bytes = 14;
+
+  // Age of the oldest undelivered item in the local buffer. Optional. Unit:
+  // seconds (doc 04 section 5).
+  optional float buffer_oldest_age_s = 15;
+
+  // State of the site uplink: "connected", "degraded", "down" or
+  // "recovering". Required (doc 04 section 5).
+  string uplink_state = 16;
+
+  // Summary of the most recent uplink outage. Required field, nullable: not
+  // set (null) if there has been none since the unit started (doc 04
+  // section 5).
+  optional UplinkOutage last_outage = 17;
+
+  // Whether the NTP client reports the clock as synchronised. Required
+  // (doc 04 section 5).
+  bool clock_synced = 18;
+
+  // Estimated offset of the edge clock from the NTP source. Optional. Unit:
+  // milliseconds (doc 04 section 5).
+  optional float clock_offset_ms = 19;
+
+  // Edge software release. Required (doc 04 section 5).
+  string sw_version = 20;
+
+  // Detection model and class list version. Required (doc 04 section 5).
+  string model_version = 21;
+
+  // Version of the alert policy active on the unit. Required (doc 04
+  // section 5).
+  string alert_policy_version = 22;
+
+  // Active alarm codes. Optional; absent or empty when none is active. Open
+  // vocabulary. Minimum codes: "NO_VALID_ALERT_POLICY",
+  // "ALERT_DEVICE_UNEXPECTED_ACTIVATION", "ANCHOR_RESET",
+  // "DISK_FULL_CLASS_A", "DISK_NEAR_FULL", "SEI_INSERTION_FAILED",
+  // "LOAD_SHEDDING_ACTIVE", "ROLLBACK_DONE" (doc 04 section 5).
+  repeated string alarms = 23;
+
+  // Fields 24 to 26 (doc 18 section 5.2). All additive: absent from edge
+  // software before this change. model_version (21) keeps carrying the
+  // primary model's package version.
+
+  // One entry per configured model (doc 18 sections 4.5 and 5.2). Empty
+  // from edge software before this change.
+  repeated ModelHealth models = 24;
+
+  // Label catalogue version active on the unit. Optional (doc 18 section
+  // 5.2).
+  optional string label_catalogue_version = 25;
+
+  // Rule set version active on the unit. Optional (doc 18 sections 5.2 and
+  // 9).
+  optional string rule_set_version = 26;
+}
+
+// One entry of Health.models (doc 18 sections 4.5 and 5.2).
+message ModelHealth {
+  // Model id, as DetectedObject.model_id. Required (doc 18 section 5.2).
+  string model_id = 1;
+
+  // Package version of the model. Required (doc 18 section 5.2).
+  string package_version = 2;
+
+  // Accelerator the model runs on, as configured on the unit. Required.
+  // Open vocabulary (doc 18 sections 4.1 and 4.5).
+  string accelerator = 3;
+
+  // "ok", "degraded" (achieved rate below f_inf on some camera), "shed" or
+  // "failed" (engine did not load or the runner stopped). Required. Open
+  // vocabulary (doc 18 section 4.5).
+  string state = 4;
+
+  // 95th percentile time per batch over the last period. Optional. Unit:
+  // milliseconds (doc 18 section 5.2).
+  optional float batch_ms_p95 = 5;
+}
+
+// One entry of cameras[] (doc 04 section 5).
+message CameraHealth {
+  // Camera. Required (doc 04 section 5).
+  string camera_id = 1;
+
+  // "ok" (frames arriving and forwarded), "degraded" (errors or gaps),
+  // "down" (no frames). Required (doc 04 section 5).
+  string stream_state = 2;
+
+  // Measured inference rate over the last period; compare with F_inf.
+  // Required. Unit: frames per second (doc 04 section 5).
+  float inference_fps = 3;
+
+  // ts_capture of the last frame received from the camera. Required field,
+  // nullable: not set (null) before the first frame. Unit: UTC epoch
+  // milliseconds (doc 04 section 5).
+  optional int64 last_frame_ts = 4;
+
+  // Frames dropped for this camera over the last period. Optional. Unit:
+  // frames (doc 04 section 5).
+  optional uint64 dropped_frames = 5;
+
+  // Achieved rate per model on this camera (doc 18 sections 4.5 and 5.2).
+  // Empty from edge software before this change. inference_fps (3) stays
+  // the rate of detection messages (decoded frames).
+  repeated CameraModelHealth models = 6;
+}
+
+// One entry of CameraHealth.models (doc 18 section 5.2).
+message CameraModelHealth {
+  // Model id, as DetectedObject.model_id. Required (doc 18 section 5.2).
+  string model_id = 1;
+
+  // Achieved inference rate of that model on that camera over the last
+  // period. Required. Unit: frames per second (doc 18 section 5.2).
+  float inference_fps = 2;
+}
+
+// One entry of alert_devices[] (doc 04 section 5).
+message AlertDeviceHealth {
+  // Alert device id. Required (doc 04 section 5).
+  string id = 1;
+
+  // "ok", "unreachable" or "fault". Required (doc 04 section 5).
+  string state = 2;
+
+  // Last successful periodic alert test. Required field, nullable: not set
+  // (null) if never tested. Unit: UTC epoch milliseconds (doc 04 section 5).
+  optional int64 last_test_ts = 3;
+}
+
+// The last_outage object (doc 04 section 5). All fields required in
+// last_outage.
+message UplinkOutage {
+  // When the outage started. Unit: UTC epoch milliseconds.
+  int64 ts_start = 1;
+
+  // When the uplink was restored. Unit: UTC epoch milliseconds.
+  int64 ts_end = 2;
+
+  // Bytes written to the local buffer during the outage. Unit: bytes.
+  uint64 bytes_buffered = 3;
+
+  // Bytes dropped from the local buffer when it was full. Unit: bytes.
+  uint64 bytes_dropped = 4;
+}

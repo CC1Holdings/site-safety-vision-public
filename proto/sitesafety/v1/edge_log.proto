@@ -1,0 +1,60 @@
+// Edge log record.
+//
+// Source of truth: docs/en/04-detection-metadata-and-overlay.md, section 5.1
+// (field table), section 6 (encoding) and section 7.2 (delivery: QoS 1
+// through the persistent outbox; deduplicated by edge_id, kind, device_id
+// and ts).
+//
+// Topic: site/{site_id}/edge/{edge_id}/log. Only the edge AI unit publishes;
+// only the event service subscribes.
+// NOT consumer-visible. Defined here so the whole metadata
+// bus has one set of .proto files (doc 04 section 6 rule 8).
+//
+// FIELD NUMBERING RULES
+// 1. Field numbers follow the order of the doc 04 field table.
+// 2. Schema version 1 is not released yet (doc 04 section 6 rule 2). After the
+//    first release a field number is never changed and never reused. A new
+//    field is optional, takes the next free number, and is added to doc 04
+//    first.
+// 3. A field removed in a later major version is listed in a `reserved`
+//    statement with both its number and its name, so neither can be reused.
+// 4. Numbers 19000 to 19999 are reserved by Protocol Buffers and never used.
+// 5. Readers ignore unknown fields (doc 04 section 6 rule 4).
+//
+// Presence: fields that doc 04 marks "yes, for alert_test" are optional in the
+// schema, because a later kind may not carry them; for kind "alert_test" the
+// publisher always sets them.
+
+syntax = "proto3";
+
+package sitesafety.v1;
+
+// PROPOSED (doc 12, section 13): Go import path of the generated code.
+option go_package = "example.com/site-safety-sdk/go/sitesafetyv1;sitesafetyv1";
+
+// A record the center keeps in the audit log (doc 04 section 5.1).
+// Version 1 defines one kind, "alert_test".
+message EdgeLogRecord {
+  // Schema version. Required. Value 1 (doc 04 section 5.1).
+  uint32 v = 1;
+
+  // Edge AI unit. Required (doc 04 section 5.1).
+  string edge_id = 2;
+
+  // Time of the recorded action; for "alert_test", the test time. Required.
+  // Unit: UTC epoch milliseconds (doc 04 section 5.1).
+  int64 ts = 3;
+
+  // Record kind. Required. Open vocabulary; "alert_test" in version 1
+  // (doc 04 sections 5.1 and 6).
+  string kind = 4;
+
+  // Alert device tested. Required for "alert_test" (doc 04 section 5.1).
+  optional string device_id = 5;
+
+  // "pass" or "fail". Required for "alert_test" (doc 04 section 5.1).
+  optional string result = 6;
+
+  // "schedule" or "on_site". Required for "alert_test" (doc 04 section 5.1).
+  optional string trigger = 7;
+}

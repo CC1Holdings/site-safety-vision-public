@@ -1,0 +1,235 @@
+// Violation event, including its site alert record.
+//
+// Source of truth: docs/en/04-detection-metadata-and-overlay.md, section 4
+// (field table and rules), section 6 (encoding) and section 7.2
+// (delivery). Consumer rules: docs/en/12-consumer-interface-specification.md.
+//
+// Topics:
+//   site/{site_id}/cam/{camera_id}/events       published by the event service
+//                                               only; consumer-visible; QoS 1.
+//   site/{site_id}/cam/{camera_id}/events/edge  published by the edge AI unit;
+//                                               event service only; never
+//                                               consumer-visible.
+// Both carry this message. `rev` is the event service's counter on `events`
+// and the edge's counter on `events/edge` (doc 04 sections 2 and 4).
+//
+// FIELD NUMBERING RULES (apply to every message in this file)
+// 1. Field numbers follow the order of the doc 04 field table. Numbers 1 to 15
+//    (one-byte tag) are used by the schema version 1 fields where possible.
+// 2. Schema version 1 is not released yet (doc 04 section 6 rule 2). After the
+//    first release a field number is never changed and never reused. A new
+//    field is optional, takes the next free number, and is added to doc 04
+//    first.
+// 3. A field removed in a later major version is listed in a `reserved`
+//    statement with both its number and its name, so neither can be reused.
+// 4. Numbers 19000 to 19999 are reserved by Protocol Buffers and never used.
+// 5. Consumers ignore unknown fields (doc 04 section 6 rule 4).
+//
+// Presence: required fields use implicit presence and are always set by the
+// publisher. Fields that doc 04 types as "or null" or marks as not required
+// use `optional` or a message type, so a reader can tell "not set" (JSON null
+// or absent in the doc 04 rendering) from a zero value.
+//
+// Vocabularies: doc 04 types every coded field as a string. They are carried
+// as strings (PROPOSED, doc 12 section 7.4), so a new value in an open
+// vocabulary is an additive change (doc 04 section 6 rule 2).
+
+syntax = "proto3";
+
+package sitesafety.v1;
+
+import "sitesafety/v1/detection.proto";
+
+// PROPOSED (doc 12, section 13): Go import path of the generated code.
+option go_package = "example.com/site-safety-sdk/go/sitesafetyv1;sitesafetyv1";
+
+// One violation by one or more tracked objects over a period of time
+// (doc 04 section 4). Every publication carries the full event, not a delta.
+// Consumers upsert by event_id and keep the highest rev (doc 04 section 7.2).
+message ViolationEvent {
+  // Schema version. Required. Value 1 for this schema (doc 04 section 4).
+  uint32 v = 1;
+
+  // Globally unique id generated on the edge, for example a UUID. Required
+  // (doc 04 section 4).
+  string event_id = 2;
+
+  // Revision, incremented on every publication of the same event_id.
+  // Required. Consumers keep the highest rev. On `events` it is the event
+  // service's counter; on `events/edge` the edge's counter (doc 04 section 4).
+  uint64 rev = 3;
+
+  // Site of the camera. Required (doc 04 section 4).
+  string site_id = 4;
+
+  // Camera on which the violation was seen. Required (doc 04 section 4).
+  string camera_id = 5;
+
+  // Violation code, for example "NO_HELMET", "NO_HARNESS",
+  // "RESTRICTED_ZONE". Required. Open vocabulary, same as detection `flags`
+  // (doc 04 sections 4 and 6).
+  string rule = 6;
+
+  // Severity. Required. Proposed values "low", "medium", "high"; final set to
+  // be confirmed with the safety team (doc 04 section 4).
+  string severity = 7;
+
+  // ts_capture of the first frame in which the rule condition held on the
+  // track. Required. Unit: UTC epoch milliseconds (doc 04 section 4).
+  int64 ts_start = 8;
+
+  // ts_capture of the last frame of the violation. Required field, nullable:
+  // not set (null) while the violation is ongoing. Unit: UTC epoch
+  // milliseconds (doc 04 section 4).
+  optional int64 ts_end = 9;
+
+  // Tracks involved, as in detection messages of the same camera. Required
+  // (doc 04 section 4).
+  repeated uint64 track_ids = 10;
+
+  // Zone of the rule that fired, as configured on the edge AI unit.
+  // Optional; absent for rules without a zone (doc 04 section 4).
+  optional string zone_id = 11;
+
+  // Detection model and class list version that produced the event; same
+  // value as model_version in health. Required (doc 04 section 4).
+  string model_version = 12;
+
+  // Reference to the snapshot, resolved through the event service. Required
+  // field, nullable: not set (null) until the event service has stored the
+  // upload; the edge always sends it unset (doc 04 section 4).
+  optional string snapshot_ref = 13;
+
+  // Reference to the clip (or a recorder interval as fallback). Required
+  // field, nullable: not set (null) until the event service has stored the
+  // upload; the edge always sends it unset (doc 04 section 4).
+  optional string clip_ref = 14;
+
+  // Verification state. Required. One of "pending", "confirmed", "rejected",
+  // "not_required". Only the verification service, through the event
+  // service, sets "confirmed" or "rejected" (doc 04 section 4).
+  string verification = 15;
+
+  // Site alert record. Optional: absent when the alert policy selects action
+  // "none" for this rule and severity (doc 04 section 4).
+  optional Alert alert = 16;
+
+  // Fields 17 to 20 (doc 18 section 5.2). All additive: an event without them
+  // keeps today's meaning (doc 18 section 5.3). model_version (12) keeps
+  // carrying the version of the model that produced the subject tracks.
+
+  // Every model whose objects the rule read, with its package version.
+  // Empty from edge software before this change (doc 18 section 5.2).
+  repeated EventModel models = 17;
+
+  // Rule module and module version that produced the event, for example
+  // "equipment@1" (doc 18 sections 5.2 and 8). Optional; absent from edge
+  // software before this change. Open vocabulary.
+  optional string rule_module = 18;
+
+  // Attributes of the subject track when the event opened, so events can be
+  // filtered by attribute (doc 18 sections 5.2, 7.3 and 7.5). Empty when
+  // none is known.
+  repeated Attribute subject_attributes = 19;
+
+  // Operator's mark on the event (doc 18 sections 5.2 and 11.5). Optional;
+  // absent until marked. Set only by the event service, never by the edge AI
+  // unit. A later mark replaces the earlier one in a new revision.
+  optional OperatorReview review = 20;
+}
+
+// One entry of ViolationEvent.models (doc 18 section 5.2).
+message EventModel {
+  // Model id, as DetectedObject.model_id. Required (doc 18 section 5.2).
+  string model_id = 1;
+
+  // Package version of that model. Required (doc 18 section 5.2).
+  string model_version = 2;
+}
+
+// Operator's mark on a violation event (doc 18 sections 5.2 and 11.5).
+message OperatorReview {
+  // "false_alarm" or "true_alarm". Required. Open vocabulary (doc 18 section
+  // 5.2).
+  string verdict = 1;
+
+  // User id of the operator who marked the event, as in AlertAck.by.
+  // Required (doc 18 section 5.2).
+  string by = 2;
+
+  // When the mark was made. Required. Unit: UTC epoch milliseconds (doc 18
+  // section 5.2).
+  int64 ts = 3;
+
+  // Reason code from the catalogue, for example "wrong_object" or
+  // "outside_zone" (PROPOSED list, doc 18 sections 5.2 and 11.5). Optional.
+  // Open vocabulary.
+  optional string reason = 4;
+}
+
+// The `alert` object of a violation event (doc 04 section 4).
+message Alert {
+  // Whether a site alert device was actually driven. Required in `alert`.
+  // False when an action was selected but suppressed (doc 04 section 4).
+  bool raised = 1;
+
+  // When the edge AI unit commanded the site alert device. Required field in
+  // `alert`, nullable: not set (null) when raised is false. Unit: UTC epoch
+  // milliseconds (doc 04 section 4).
+  optional int64 ts_alert = 2;
+
+  // Action from the alert policy: "light", "siren", "voice", or a
+  // combination code defined with the alert device choice. Required in `alert`. Open vocabulary
+  // (doc 04 sections 4 and 6).
+  string action = 3;
+
+  // Ids of the site alert devices driven. Required in `alert`; empty when
+  // raised is false (doc 04 section 4).
+  repeated string devices = 4;
+
+  // Acknowledgement. Required field in `alert`, nullable: not set (null)
+  // until acknowledged (doc 04 section 4).
+  optional AlertAck ack = 5;
+
+  // When the device was switched off. Optional; absent while the alert is
+  // active. Unit: UTC epoch milliseconds (doc 04 section 4).
+  optional int64 ts_stop = 6;
+
+  // Why the device stopped: "ack", "timeout" or "restart". Optional; set
+  // together with ts_stop (doc 04 section 4).
+  optional string stop_reason = 7;
+
+  // Why a selected action was not driven, when raised is false: "cooldown",
+  // "schedule", "already_active" or "no_device". Optional (doc 04 section 4).
+  // Also "verification_rejected": the alert was held for verification and
+  // the verification service rejected the event (doc 18 sections 5.2 and
+  // 11.4).
+  optional string suppressed_by = 8;
+
+  // Fields 9 and 10 (doc 18 sections 5.2 and 11.4), only for a rule with
+  // alarm_after_verification. Absent for every other rule.
+
+  // What released a held alert: "verification" when a confirmed result
+  // released it, "verification_timeout" when the timeout did. Optional;
+  // absent for every other rule and while the alert is still held (doc 18
+  // sections 5.2 and 11.4).
+  optional string released_by = 9;
+
+  // True when the edge AI unit holds the alert for a verification result;
+  // set by the unit in the revision it publishes when the event opens. The
+  // event service sends the command "verification_result" only for such
+  // events. Optional; absent for every other rule (doc 18 sections 5.2 and
+  // 11.4).
+  optional bool held_for_verification = 10;
+}
+
+// The `alert.ack` object (doc 04 section 4).
+message AlertAck {
+  // When the alert was acknowledged. Required in `ack`. Unit: UTC epoch
+  // milliseconds (doc 04 section 4).
+  int64 ts = 1;
+
+  // Who acknowledged: "site-button:{button_id}" or a user id. Required in
+  // `ack` (doc 04 section 4).
+  string by = 2;
+}
